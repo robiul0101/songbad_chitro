@@ -109,7 +109,7 @@ class MainActivity : AppCompatActivity() {
             settings.loadsImagesAutomatically = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
+            settings.setSupportMultipleWindows(true)
             settings.allowFileAccess = false
             settings.allowContentAccess = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -120,34 +120,108 @@ class MainActivity : AppCompatActivity() {
 
         offlineView = createOfflineView()
 
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress.progress = newProgress
-                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-            }
+    
+webView.webChromeClient = object : WebChromeClient() {
 
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                fileChooserCallback?.onReceiveValue(null)
-                fileChooserCallback = filePathCallback
-                return try {
-                    val intent = fileChooserParams?.createIntent()
-                        ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                            type = "*/*"
-                            addCategory(Intent.CATEGORY_OPENABLE)
+    // target="_blank" এবং window.open() লিংক নিয়ন্ত্রণ
+    override fun onCreateWindow(
+        view: WebView?,
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: android.os.Message?
+    ): Boolean {
+
+        val message = resultMsg ?: return false
+
+        val popupWebView = WebView(this@MainActivity).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(false)
+
+            webViewClient = object : WebViewClient() {
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+
+                    val uri = request?.url ?: return false
+                    val scheme = uri.scheme?.lowercase()
+
+                    // about:blank হলে popup-কে চলতে দিন
+                    if (scheme == "about") return false
+
+                    if (scheme == "http" || scheme == "https") {
+
+                        // নিজের ওয়েবসাইট হলে মূল WebView-তে খুলবে
+                        if (uri.host?.lowercase() in internalHosts) {
+                            this@MainActivity.webView.loadUrl(uri.toString())
+                        } else {
+                            // অন্য নিউজ পোর্টাল হলে বাইরের ব্রাউজারে খুলবে
+                            openExternal(uri)
                         }
-                    filePicker.launch(intent)
-                    true
-                } catch (e: Exception) {
-                    fileChooserCallback = null
-                    Toast.makeText(this@MainActivity, "ফাইল নির্বাচন করা যাচ্ছে না", Toast.LENGTH_SHORT).show()
-                    false
+
+                    } else {
+                        // tel, mailto ইত্যাদি লিংক
+                        openExternal(uri)
+                    }
+
+                    return true
                 }
             }
         }
+
+        val transport = message.obj as? WebView.WebViewTransport
+            ?: return false
+
+        transport.webView = popupWebView
+        message.sendToTarget()
+
+        return true
+    }
+
+    // Progress Bar
+    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+        progress.progress = newProgress
+        progress.visibility =
+            if (newProgress in 1..99) View.VISIBLE else View.GONE
+    }
+
+    // File Chooser
+    override fun onShowFileChooser(
+        webView: WebView?,
+        filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+        fileChooserParams: FileChooserParams?
+    ): Boolean {
+
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = filePathCallback
+
+        return try {
+            val intent = fileChooserParams?.createIntent()
+                ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+
+            filePicker.launch(intent)
+            true
+
+        } catch (e: Exception) {
+            fileChooserCallback = null
+
+            Toast.makeText(
+                this@MainActivity,
+                "ফাইল নির্বাচন করা যাচ্ছে না",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            false
+        }
+    }
+}
+
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
