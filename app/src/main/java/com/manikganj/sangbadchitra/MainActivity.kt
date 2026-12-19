@@ -61,7 +61,37 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-       
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(16, 10, 12, 10)
+            setBackgroundColor(0xFF123B78.toInt())
+        }
+
+        val title = TextView(this).apply {
+            text = "মানিকগঞ্জ সংবাদচিত্র"
+            textSize = 18f
+            setTextColor(0xFFFFFFFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+
+        val shareButton = Button(this).apply {
+            text = "শেয়ার"
+            setOnClickListener { sharePage() }
+        }
+        val refreshButton = Button(this).apply {
+            text = "রিফ্রেশ"
+            setOnClickListener { loadWebsite() }
+        }
+        toolbar.addView(title)
+        toolbar.addView(shareButton)
+        toolbar.addView(refreshButton)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
