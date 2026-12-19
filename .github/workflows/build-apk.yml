@@ -31,7 +31,13 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build Debug APK
-        run: gradle --no-daemon assembleDebug
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon assembleDebug
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
