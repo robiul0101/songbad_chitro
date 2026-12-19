@@ -222,40 +222,37 @@ webView.webChromeClient = object : WebChromeClient() {
     }
 }
 
+webView.webViewClient = object : WebViewClient() {
 
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase()
-                if (scheme == "http" || scheme == "https") {
-                    val host = uri.host?.lowercase()
-                    if (host in internalHosts) return false
-                    openExternal(uri)
-                    return true
-                }
-                if (scheme in setOf("tel", "mailto", "sms", "geo", "whatsapp")) {
-                    openExternal(uri)
-                    return true
-                }
-                return true
+    override fun shouldOverrideUrlLoading(
+        view: WebView,
+        request: WebResourceRequest
+    ): Boolean {
+        val url = request.url.toString()
+
+        return when (request.url.scheme?.lowercase()) {
+            "http", "https" -> {
+                false // একই WebView-তে লিংক খুলবে
             }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                if (!hasInternet()) showOffline(false)
-                else {
-                    offlineView.visibility = View.GONE
-                    webView.visibility = View.VISIBLE
-                }
-            }
-
-            override fun onReceivedError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                error: WebResourceError?
-            ) {
-                if (request?.isForMainFrame == true) showOffline(true)
+            else -> {
+                true // অন্যান্য বিশেষ লিংক আলাদাভাবে হ্যান্ডেল হবে
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun shouldOverrideUrlLoading(
+        view: WebView,
+        url: String
+    ): Boolean {
+        return if (url.startsWith("http://") ||
+            url.startsWith("https://")) {
+            false
+        } else {
+            true
+        }
+    }
+}
 
         webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             try {
