@@ -41,11 +41,7 @@ class MainActivity : AppCompatActivity() {
     private val startUrl =
         "https://script.google.com/macros/s/AKfycbzWYD0eJupPyP5xRQigjb-EflORgAYvxICBlQZqwvrJDI_EQ7WNUBNMa_NW5dPeGkcX/exec"
 
-    // Google Apps Script may redirect to script.googleusercontent.com.
-    private val internalHosts = setOf(
-        "script.google.com",
-        "script.googleusercontent.com"
-    )
+
 
     private val filePicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -124,62 +120,100 @@ class MainActivity : AppCompatActivity() {
 webView.webChromeClient = object : WebChromeClient() {
 
     // target="_blank" এবং window.open() লিংক নিয়ন্ত্রণ
-    override fun onCreateWindow(
-        view: WebView?,
-        isDialog: Boolean,
-        isUserGesture: Boolean,
-        resultMsg: android.os.Message?
-    ): Boolean {
+override fun onCreateWindow(
+    view: WebView?,
+    isDialog: Boolean,
+    isUserGesture: Boolean,
+    resultMsg: android.os.Message?
+): Boolean {
 
-        val message = resultMsg ?: return false
+    val message = resultMsg ?: return false
 
-        val popupWebView = WebView(this@MainActivity).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
+    val popupWebView = WebView(this@MainActivity).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(false)
 
-            webViewClient = object : WebViewClient() {
+        webViewClient = object : WebViewClient() {
 
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
 
-                    val uri = request?.url ?: return false
-                    val scheme = uri.scheme?.lowercase()
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase()
 
-                    // about:blank হলে popup-কে চলতে দিন
-                    if (scheme == "about") return false
+                when (scheme) {
 
-                    if (scheme == "http" || scheme == "https") {
-
-                        // নিজের ওয়েবসাইট হলে মূল WebView-তে খুলবে
-                        if (uri.host?.lowercase() in internalHosts) {
+                    "http", "https" -> {
+                        // সব ওয়েব লিংক মূল WebView-তে খুলবে
+                        this@MainActivity.webView.post {
                             this@MainActivity.webView.loadUrl(uri.toString())
-                        } else {
-                            // অন্য নিউজ পোর্টাল হলে বাইরের ব্রাউজারে খুলবে
-                            openExternal(uri)
                         }
-
-                    } else {
-                        // tel, mailto ইত্যাদি লিংক
-                        openExternal(uri)
+                        return true
                     }
 
-                    return true
+                    "about" -> {
+                        return false
+                    }
+
+                    "tel", "mailto", "sms" -> {
+                        openExternal(uri)
+                        return true
+                    }
+
+                    else -> {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "এই ধরনের লিংক সমর্থিত নয়",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return true
+                    }
+                }
+            }
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                url: String?
+            ): Boolean {
+
+                if (url.isNullOrBlank()) return false
+
+                val uri = Uri.parse(url)
+
+                return when (uri.scheme?.lowercase()) {
+                    "http", "https" -> {
+                        this@MainActivity.webView.post {
+                            this@MainActivity.webView.loadUrl(url)
+                        }
+                        true
+                    }
+
+                    "about" -> false
+
+                    "tel", "mailto", "sms" -> {
+                        openExternal(uri)
+                        true
+                    }
+
+                    else -> true
                 }
             }
         }
-
-        val transport = message.obj as? WebView.WebViewTransport
-            ?: return false
-
-        transport.webView = popupWebView
-        message.sendToTarget()
-
-        return true
     }
+
+    val transport = message.obj as? WebView.WebViewTransport
+        ?: return false
+
+    transport.webView = popupWebView
+    message.sendToTarget()
+
+    return true
+}
 
     // Progress Bar
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -228,14 +262,32 @@ webView.webViewClient = object : WebViewClient() {
         view: WebView,
         request: WebResourceRequest
     ): Boolean {
-        val url = request.url.toString()
 
-        return when (request.url.scheme?.lowercase()) {
+        val uri = request.url
+
+        return when (uri.scheme?.lowercase()) {
+
             "http", "https" -> {
-                false // একই WebView-তে লিংক খুলবে
+                // একই অ্যাপের WebView-তে ওয়েবসাইট খুলবে
+                false
             }
+
+            "about" -> {
+                false
+            }
+
+            "tel", "mailto", "sms" -> {
+                openExternal(uri)
+                true
+            }
+
             else -> {
-                true // অন্যান্য বিশেষ লিংক আলাদাভাবে হ্যান্ডেল হবে
+                Toast.makeText(
+                    this@MainActivity,
+                    "এই লিংকটি খোলা যাচ্ছে না",
+                    Toast.LENGTH_SHORT
+                ).show()
+                true
             }
         }
     }
@@ -245,11 +297,21 @@ webView.webViewClient = object : WebViewClient() {
         view: WebView,
         url: String
     ): Boolean {
-        return if (url.startsWith("http://") ||
-            url.startsWith("https://")) {
-            false
-        } else {
-            true
+
+        val uri = Uri.parse(url)
+
+        return when (uri.scheme?.lowercase()) {
+
+            "http", "https" -> false
+
+            "about" -> false
+
+            "tel", "mailto", "sms" -> {
+                openExternal(uri)
+                true
+            }
+
+            else -> true
         }
     }
 }
@@ -347,20 +409,25 @@ webView.webViewClient = object : WebViewClient() {
         }
     }
 
-    private fun openExternal(uri: Uri) {
-        try {
-            val intent = when (uri.scheme?.lowercase()) {
-                "tel" -> Intent(Intent.ACTION_DIAL, uri)
-                "mailto" -> Intent(Intent.ACTION_SENDTO, uri)
-                "sms" -> Intent(Intent.ACTION_SENDTO, uri)
-                else -> Intent(Intent.ACTION_VIEW, uri)
-            }
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "এই লিংক খোলার উপযুক্ত অ্যাপ পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+private fun openExternal(uri: Uri) {
+    try {
+        val intent = when (uri.scheme?.lowercase()) {
+            "tel" -> Intent(Intent.ACTION_DIAL, uri)
+            "mailto" -> Intent(Intent.ACTION_SENDTO, uri)
+            "sms" -> Intent(Intent.ACTION_SENDTO, uri)
+            else -> return
         }
-    }
 
+        startActivity(intent)
+
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(
+            this,
+            "এই লিংক খোলার উপযুক্ত অ্যাপ পাওয়া যায়নি",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+}
     private fun sharePage() {
         val url = webView.url ?: startUrl
         val intent = Intent(Intent.ACTION_SEND).apply {
