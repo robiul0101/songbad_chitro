@@ -4,13 +4,19 @@ package com.manikganj.sangbadchitra
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Message
+import android.view.Gravity
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -39,9 +45,12 @@ class MainActivity : AppCompatActivity() {
     private var fileChooserCallback:
         android.webkit.ValueCallback<Array<Uri>>? = null
 
+    private var pendingShareDownloadId: Long = -1L
+
     private val startUrl =
         "https://script.google.com/macros/s/AKfycbzWYD0eJupPyP5xRQigjb-EflORgAYvxICBlQZqwvrJDI_EQ7WNUBNMa_NW5dPeGkcX/exec"
 
+    // File Picker
     private val filePicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -50,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         fileChooserCallback = null
 
         if (callback != null) {
+
             val data = result.data
 
             val results =
@@ -61,6 +71,82 @@ class MainActivity : AppCompatActivity() {
                 } else null
 
             callback.onReceiveValue(results)
+        }
+    }
+
+    // PDF Download Complete Receiver
+    private val pdfDownloadReceiver = object : BroadcastReceiver() {
+
+        override fun onReceive(
+            context: Context?,
+            intent: Intent?
+        ) {
+
+            if (
+                intent?.action !=
+                DownloadManager.ACTION_DOWNLOAD_COMPLETE
+            ) return
+
+            val downloadId = intent.getLongExtra(
+                DownloadManager.EXTRA_DOWNLOAD_ID,
+                -1L
+            )
+
+            if (downloadId != pendingShareDownloadId) return
+
+            pendingShareDownloadId = -1L
+
+            val manager = getSystemService(
+                DOWNLOAD_SERVICE
+            ) as DownloadManager
+
+            val query = DownloadManager.Query()
+                .setFilterById(downloadId)
+
+            manager.query(query).use { cursor ->
+
+                if (cursor.moveToFirst()) {
+
+                    val status = cursor.getInt(
+                        cursor.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_STATUS
+                        )
+                    )
+
+                    if (
+                        status ==
+                        DownloadManager.STATUS_SUCCESSFUL
+                    ) {
+
+                        val pdfUri =
+                            manager.getUriForDownloadedFile(downloadId)
+
+                        if (pdfUri != null) {
+                            sharePdfFile(pdfUri)
+                        } else {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "PDF ফাইল পাওয়া যায়নি",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                    } else {
+
+                        val reason = cursor.getInt(
+                            cursor.getColumnIndexOrThrow(
+                                DownloadManager.COLUMN_REASON
+                            )
+                        )
+
+                        Toast.makeText(
+                            this@MainActivity,
+                            "PDF ডাউনলোড ব্যর্থ হয়েছে: $reason",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
         }
     }
 
@@ -100,6 +186,7 @@ class MainActivity : AppCompatActivity() {
 
             settings.allowFileAccess = false
             settings.allowContentAccess = true
+
             settings.cacheMode = WebSettings.LOAD_DEFAULT
 
             CookieManager.getInstance().setAcceptCookie(true)
@@ -107,7 +194,10 @@ class MainActivity : AppCompatActivity() {
             CookieManager.getInstance()
                 .setAcceptThirdPartyCookies(this, true)
 
-            addJavascriptInterface(AppBridge(), "AndroidApp")
+            addJavascriptInterface(
+                AppBridge(),
+                "AndroidApp"
+            )
         }
 
         offlineView = createOfflineView()
@@ -115,11 +205,12 @@ class MainActivity : AppCompatActivity() {
         // WebChromeClient
         webView.webChromeClient = object : WebChromeClient() {
 
-            // Progress Bar
+            // Progress
             override fun onProgressChanged(
                 view: WebView?,
                 newProgress: Int
             ) {
+
                 progress.progress = newProgress
 
                 progress.visibility =
@@ -135,7 +226,7 @@ class MainActivity : AppCompatActivity() {
                 view: WebView?,
                 isDialog: Boolean,
                 isUserGesture: Boolean,
-                resultMsg: android.os.Message?
+                resultMsg: Message?
             ): Boolean {
 
                 val message = resultMsg ?: return false
@@ -144,6 +235,7 @@ class MainActivity : AppCompatActivity() {
 
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+
                     settings.javaScriptCanOpenWindowsAutomatically = true
                     settings.setSupportMultipleWindows(false)
 
@@ -155,6 +247,7 @@ class MainActivity : AppCompatActivity() {
                         ): Boolean {
 
                             val uri = request?.url ?: return false
+
                             return handlePopupUrl(uri)
                         }
 
@@ -248,15 +341,19 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?,
                 error: android.webkit.WebResourceError?
             ) {
+
                 super.onReceivedError(view, request, error)
 
-                if (request?.isForMainFrame == true && !hasInternet()) {
+                if (
+                    request?.isForMainFrame == true &&
+                    !hasInternet()
+                ) {
                     showOffline(true)
                 }
             }
         }
 
-        // Download Manager
+        // Download Listener
         webView.setDownloadListener(
             DownloadListener {
                 url,
@@ -265,53 +362,29 @@ class MainActivity : AppCompatActivity() {
                 mimeType,
                 _ ->
 
-                try {
+                if (
+                    mimeType?.contains(
+                        "pdf",
+                        ignoreCase = true
+                    ) == true ||
+                    isPdfUrl(url)
+                ) {
 
-                    val request = DownloadManager.Request(Uri.parse(url))
-                        .setMimeType(mimeType)
-                        .addRequestHeader("User-Agent", userAgent)
-                        .addRequestHeader(
-                            "Cookie",
-                            CookieManager.getInstance().getCookie(url) ?: ""
-                        )
-                        .setTitle("মানিকগঞ্জ সংবাদচিত্র - Download")
-                        .setDescription("ফাইল ডাউনলোড হচ্ছে")
-                        .setNotificationVisibility(
-                            DownloadManager.Request
-                                .VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-                        )
-                        .setDestinationInExternalPublicDir(
-                            Environment.DIRECTORY_DOWNLOADS,
-                            android.webkit.URLUtil.guessFileName(
-                                url,
-                                contentDisposition,
-                                mimeType
-                            )
-                        )
+                    downloadPdfAndShare(url)
 
-                    (
-                        getSystemService(DOWNLOAD_SERVICE)
-                            as DownloadManager
-                    ).enqueue(request)
+                } else {
 
-                    Toast.makeText(
-                        this,
-                        "ডাউনলোড শুরু হয়েছে",
-                        Toast.LENGTH_SHORT
-                    ).show()
-
-                } catch (e: Exception) {
-
-                    Toast.makeText(
-                        this,
-                        "ডাউনলোড করা যায়নি",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    downloadNormalFile(
+                        url,
+                        userAgent,
+                        contentDisposition,
+                        mimeType
+                    )
                 }
             }
         )
 
-        // Layout: No Toolbar, No Share, No Refresh
+        // Layout
         root.addView(
             progress,
             LinearLayout.LayoutParams(-1, 5)
@@ -329,7 +402,29 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
-        // Android Back Button
+        // Register PDF Receiver
+        val pdfFilter = IntentFilter(
+            DownloadManager.ACTION_DOWNLOAD_COMPLETE
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+
+            registerReceiver(
+                pdfDownloadReceiver,
+                pdfFilter,
+                Context.RECEIVER_EXPORTED
+            )
+
+        } else {
+
+            @Suppress("DEPRECATION")
+            registerReceiver(
+                pdfDownloadReceiver,
+                pdfFilter
+            )
+        }
+
+        // Back Button
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -352,7 +447,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        // Restore or Load Website
+        // Restore or Load
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
@@ -360,12 +455,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // PDF URL Check
+    private fun isPdfUrl(url: String): Boolean {
+
+        val uri = Uri.parse(url)
+
+        return uri.lastPathSegment
+            ?.substringBefore("?")
+            ?.endsWith(".pdf", ignoreCase = true) == true
+    }
+
     // Main URL Handler
     private fun handleMainUrl(uri: Uri): Boolean {
 
         return when (uri.scheme?.lowercase()) {
 
-            "http", "https" -> false
+            "http", "https" -> {
+
+                if (isPdfUrl(uri.toString())) {
+                    downloadPdfAndShare(uri.toString())
+                    true
+                } else {
+                    false
+                }
+            }
 
             "about" -> false
 
@@ -392,9 +505,16 @@ class MainActivity : AppCompatActivity() {
 
             "http", "https" -> {
 
-                webView.post {
-                    showOffline(false)
-                    webView.loadUrl(uri.toString())
+                if (isPdfUrl(uri.toString())) {
+
+                    downloadPdfAndShare(uri.toString())
+
+                } else {
+
+                    webView.post {
+                        showOffline(false)
+                        webView.loadUrl(uri.toString())
+                    }
                 }
 
                 true
@@ -411,6 +531,175 @@ class MainActivity : AppCompatActivity() {
             }
 
             else -> true
+        }
+    }
+
+    // PDF Download and Share
+    private fun downloadPdfAndShare(url: String) {
+
+        try {
+
+            val uri = Uri.parse(url)
+
+            if (
+                uri.scheme != "http" &&
+                uri.scheme != "https"
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "সঠিক PDF লিংক পাওয়া যায়নি",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                return
+            }
+
+            val request = DownloadManager.Request(uri)
+                .setMimeType("application/pdf")
+                .addRequestHeader(
+                    "User-Agent",
+                    webView.settings.userAgentString
+                )
+                .setTitle("মানিকগঞ্জ সংবাদচিত্র - PDF")
+                .setDescription("PDF ডাউনলোড হচ্ছে...")
+                .setNotificationVisibility(
+                    DownloadManager.Request
+                        .VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    android.webkit.URLUtil.guessFileName(
+                        url,
+                        null,
+                        "application/pdf"
+                    )
+                )
+
+            val cookie = CookieManager
+                .getInstance()
+                .getCookie(url)
+
+            if (!cookie.isNullOrEmpty()) {
+                request.addRequestHeader("Cookie", cookie)
+            }
+
+            val manager = getSystemService(
+                DOWNLOAD_SERVICE
+            ) as DownloadManager
+
+            pendingShareDownloadId = manager.enqueue(request)
+
+            Toast.makeText(
+                this,
+                "PDF ডাউনলোড হচ্ছে। শেষ হলে শেয়ার অপশন আসবে।",
+                Toast.LENGTH_LONG
+            ).show()
+
+        } catch (e: Exception) {
+
+            Toast.makeText(
+                this,
+                "PDF ডাউনলোড শুরু করা যায়নি",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Share PDF File
+    private fun sharePdfFile(uri: Uri) {
+
+        try {
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+
+                type = "application/pdf"
+
+                putExtra(Intent.EXTRA_STREAM, uri)
+
+                clipData = ClipData.newUri(
+                    contentResolver,
+                    "PDF File",
+                    uri
+                )
+
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+
+            startActivity(
+                Intent.createChooser(
+                    shareIntent,
+                    "PDF শেয়ার করুন"
+                )
+            )
+
+        } catch (e: Exception) {
+
+            Toast.makeText(
+                this,
+                "PDF শেয়ার করা যাচ্ছে না",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Normal File Download
+    private fun downloadNormalFile(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+
+        try {
+
+            val request = DownloadManager.Request(Uri.parse(url))
+                .setMimeType(mimeType)
+                .addRequestHeader("User-Agent", userAgent)
+                .setTitle("মানিকগঞ্জ সংবাদচিত্র - Download")
+                .setDescription("ফাইল ডাউনলোড হচ্ছে")
+                .setNotificationVisibility(
+                    DownloadManager.Request
+                        .VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    android.webkit.URLUtil.guessFileName(
+                        url,
+                        contentDisposition,
+                        mimeType
+                    )
+                )
+
+            val cookie = CookieManager
+                .getInstance()
+                .getCookie(url)
+
+            if (!cookie.isNullOrEmpty()) {
+                request.addRequestHeader("Cookie", cookie)
+            }
+
+            val manager = getSystemService(
+                DOWNLOAD_SERVICE
+            ) as DownloadManager
+
+            manager.enqueue(request)
+
+            Toast.makeText(
+                this,
+                "ডাউনলোড শুরু হয়েছে",
+                Toast.LENGTH_SHORT
+            ).show()
+
+        } catch (e: Exception) {
+
+            Toast.makeText(
+                this,
+                "ডাউনলোড করা যায়নি",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -434,6 +723,7 @@ class MainActivity : AppCompatActivity() {
                     fallbackUrl.startsWith("http://")
                 )
             ) {
+
                 webView.loadUrl(fallbackUrl)
                 return
             }
@@ -459,7 +749,8 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
 
             orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
+            gravity = Gravity.CENTER
+
             setPadding(28, 24, 28, 24)
             setBackgroundColor(0xFFF4F7FC.toInt())
 
@@ -472,7 +763,7 @@ class MainActivity : AppCompatActivity() {
                     android.graphics.Typeface.DEFAULT_BOLD
 
                 setTextColor(0xFF173B70.toInt())
-                gravity = android.view.Gravity.CENTER
+                gravity = Gravity.CENTER
             })
 
             addView(TextView(this@MainActivity).apply {
@@ -482,13 +773,15 @@ class MainActivity : AppCompatActivity() {
 
                 textSize = 15f
                 setTextColor(0xFF555555.toInt())
-                gravity = android.view.Gravity.CENTER
+                gravity = Gravity.CENTER
+
                 setPadding(0, 12, 0, 18)
             })
 
             addView(Button(this@MainActivity).apply {
 
                 text = "আবার চেষ্টা করুন"
+
                 setOnClickListener {
                     loadWebsite()
                 }
@@ -505,18 +798,17 @@ class MainActivity : AppCompatActivity() {
             CONNECTIVITY_SERVICE
         ) as ConnectivityManager
 
-        val network: Network =
-            cm.activeNetwork ?: return false
+        val network = cm.activeNetwork ?: return false
 
-        val caps =
-            cm.getNetworkCapabilities(network) ?: return false
+        val caps = cm.getNetworkCapabilities(network)
+            ?: return false
 
         return caps.hasCapability(
             NetworkCapabilities.NET_CAPABILITY_INTERNET
         )
     }
 
-    // Show / Hide Offline Screen
+    // Offline View
     private fun showOffline(show: Boolean) {
 
         runOnUiThread {
@@ -596,9 +888,10 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // Website JavaScript Share Bridge
+    // Website JavaScript Bridge
     inner class AppBridge {
 
+        // Share Text
         @JavascriptInterface
         fun share(text: String) {
 
@@ -615,8 +908,21 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 startActivity(
-                    Intent.createChooser(intent, "শেয়ার করুন")
+                    Intent.createChooser(
+                        intent,
+                        "শেয়ার করুন"
+                    )
                 )
+            }
+        }
+
+        // Share PDF
+        @JavascriptInterface
+        fun sharePdf(pdfUrl: String) {
+
+            runOnUiThread {
+
+                downloadPdfAndShare(pdfUrl)
             }
         }
     }
@@ -631,6 +937,12 @@ class MainActivity : AppCompatActivity() {
 
     // Destroy
     override fun onDestroy() {
+
+        try {
+            unregisterReceiver(pdfDownloadReceiver)
+        } catch (e: Exception) {
+            // Already unregistered
+        }
 
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
