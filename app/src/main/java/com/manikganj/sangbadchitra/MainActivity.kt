@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingShareDownloadId: Long = -1L
 
     private val startUrl =
-        "https://script.google.com/macros/s/AKfycbzWYD0eJupPyP5xRQigjb-EflORgAYvxICBlQZqwvrJDI_EQ7WNUBNMa_NW5dPeGkcX/exec"
+        "https://script.google.com/macros/s/AKfycbx10qxP0XUh3Yke0J2pU2mmDeHxSpeC4UbhluBQv6OJeOeeDXTZDrGEjOkrD_QzdhDq/exec"
 
     // File Picker
     private val filePicker = registerForActivityResult(
